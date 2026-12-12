@@ -326,6 +326,10 @@ body:not(.speaking) .eq i{animation:none}@keyframes eq{50%{height:100%}}
 @media(max-width:420px){#mini{padding-left:10px;gap:6px}#mini button{padding:0 9px}.eq{display:none}}
 @media(prefers-reduced-motion:reduce){.eq i{animation:none}}
 body.playing{padding-bottom:84px}body.playing #toast{bottom:92px}
+.seek{display:flex;align-items:center;gap:8px;width:100%}.seek .sbar{flex:1;min-width:60px;margin:0;height:32px;accent-color:var(--hl);cursor:pointer}.seek .sbar:disabled{opacity:.45;cursor:default}
+.seek .stime{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:84px;text-align:center}.seek .sk{min-height:40px;padding:0 10px;flex:none}
+#mini{flex-wrap:wrap}#mini .seek{order:9;gap:6px}#mini .seek .sk{min-height:36px}
+body.playing.seeking{padding-bottom:132px}body.playing.seeking #toast{bottom:140px}
 .ln{cursor:pointer}.ln:hover{background:var(--card)}.ln:focus-visible{outline:2px solid var(--blue)}
 .alink{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 14px}.alink a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:10px;text-decoration:none}.alink span{font-size:14px}
 .podopt{margin:0 0 14px}.podopt p{margin:6px 0 0;font-size:14px}
@@ -343,7 +347,7 @@ body.playing{padding-bottom:84px}body.playing #toast{bottom:92px}
 </main>
 </div>
 <div id="toast" role="status" hidden></div>
-<div id="mini" hidden role="region" aria-label="Now playing"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><div class="mi"><b id="miT"></b><small id="miS"></small></div><button class="go" data-act="mtog" id="miBtn">Pause</button><button class="ghost" data-act="mopen" id="miOpen">Open</button><button class="ghost" data-act="pstop">Stop</button></div>
+<div id="mini" hidden role="region" aria-label="Now playing"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><div class="mi"><b id="miT"></b><small id="miS"></small></div><button class="go" data-act="mtog" id="miBtn">Pause</button><button class="ghost" data-act="mopen" id="miOpen">Open</button><button class="ghost" data-act="pstop">Stop</button><div class="seek" id="miSeek" hidden><button class="ghost sk" data-act="sback" aria-label="Back 10 seconds">−10s</button><input type="range" class="sbar" min="0" max="1000" step="1" value="0" aria-label="Where you are in the audio" disabled><span class="stime">0:00 / 0:00</span><button class="ghost sk" data-act="sfwd" aria-label="Forward 10 seconds">+10s</button></div></div>
 
 <script>
 /* Study Desk on Google Apps Script: this stands in for the Claude app features
@@ -358,16 +362,71 @@ body.playing{padding-bottom:84px}body.playing #toast{bottom:92px}
     .then(function(t){var o;try{o=JSON.parse(t)}catch(e){throw {code:'old_script',message:'Study Desk’s script needs its new version deployed.'}}
       if(!o.ok)throw o.error||{code:'server',message:'Something went wrong. Try again.'};return o.result})}
   /* the page on GitHub checks once that the script answers; if not (old version, or it can't be reached), it opens the script link instead */
-  var ready=GAS?Promise.resolve(true):post('sd_ping',[]).then(function(){return true},function(){
+  var ready=GAS?Promise.resolve({v:3,signin:true}):post('sd_ping',[]).then(function(r){return r||{}},function(){
     location.replace(EXEC+location.hash);return new Promise(function(){})});
-  var CODE_KEY='sd.appcode';
-  var memCode='';
-  function getCode(){try{return localStorage.getItem(CODE_KEY)||memCode}catch(e){return memCode}}
+  /* Sign-in: each student has a username and password (from the script's Students sheet).
+     Before the script is updated (no sign-in yet), the old shared code still works. */
+  var CODE_KEY='sd.appcode',SESS_KEY='sd.session';
+  var memCode='',memSess=null,signinMode=false;
+  function getSess(){try{var v=JSON.parse(localStorage.getItem(SESS_KEY)||'null');return v&&v.t?v:memSess}catch(e){return memSess}}
+  function setSess(v){memSess=v;try{if(v)localStorage.setItem(SESS_KEY,JSON.stringify(v));else localStorage.removeItem(SESS_KEY)}catch(e){}}
+  function getCode(){if(signinMode){var s=getSess();return s?s.t:''}try{return localStorage.getItem(CODE_KEY)||memCode}catch(e){return memCode}}
   function setCode(c){memCode=c;try{localStorage.setItem(CODE_KEY,c)}catch(e){}}
   function parseErr(e){var m=String((e&&e.message)||e||'');var i=m.indexOf('SDERR:');
     if(i>=0){try{var o=JSON.parse(m.slice(i+6));return o}catch(x){}}
     if(/timed? ?out|timeout/i.test(m))return {code:'timeout',message:'That took too long and stopped. Try a shorter section, or try again.'};
     return {code:'server',message:m||'Something went wrong. Try again.'}}
+  function el(tag,css,text){var e=document.createElement(tag);if(css)e.setAttribute('style',css);if(text!=null)e.textContent=text;return e}
+  var INP='width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:1px solid #bbb;border-radius:8px;margin:4px 0 12px;background:#fff;color:#111';
+  var signing=null;
+  function askSignin(msg){if(signing)return signing;
+    signing=new Promise(function(done){
+      var show=function(){
+        var old=document.getElementById('sdxSignin');if(old)old.remove();
+        var bg=el('div','position:fixed;inset:0;z-index:10001;background:var(--blue,#2b3fa0);display:flex;align-items:center;justify-content:center;padding:16px;font:16px system-ui,sans-serif;overflow:auto');bg.id='sdxSignin';
+        var box=el('form','background:#fff;color:#111;border-radius:16px;padding:22px;max-width:360px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.25)');box.setAttribute('autocomplete','on');
+        var h=el('h1','margin:0 0 4px;font-size:22px','Study Desk');
+        var sub=el('p','margin:0 0 16px;font-size:15px;color:#555','Sign in with the username and password from your teacher.');
+        var err=el('p','margin:0 0 12px;font-size:14px;color:#b3261e;min-height:0',msg||'');err.id='sdxErr';err.setAttribute('role','alert');if(!msg)err.hidden=true;
+        var lu=el('label','display:block;font-size:14px;font-weight:600','Username');var u=el('input',INP);u.id='sdxUser';u.name='username';u.autocomplete='username';u.setAttribute('autocapitalize','none');u.setAttribute('spellcheck','false');lu.appendChild(u);
+        var lp=el('label','display:block;font-size:14px;font-weight:600','Password');var p=el('input',INP);p.id='sdxPass';p.type='password';p.name='password';p.autocomplete='current-password';lp.appendChild(p);
+        var np=el('div');np.hidden=true;
+        var npHead=el('p','margin:0 0 8px;font-size:15px','Welcome! Choose your own password now. Use at least 6 characters, and keep it to yourself.');
+        var ln1=el('label','display:block;font-size:14px;font-weight:600','New password');var p1=el('input',INP);p1.id='sdxNew1';p1.type='password';p1.autocomplete='new-password';ln1.appendChild(p1);
+        var ln2=el('label','display:block;font-size:14px;font-weight:600','Type it again');var p2=el('input',INP);p2.id='sdxNew2';p2.type='password';p2.autocomplete='new-password';ln2.appendChild(p2);
+        np.appendChild(npHead);np.appendChild(ln1);np.appendChild(ln2);
+        var go=el('button','width:100%;min-height:46px;font-size:16px;font-weight:700;border:0;border-radius:10px;background:var(--blue,#2b3fa0);color:#fff;cursor:pointer','Sign in');go.type='submit';go.id='sdxGo';
+        var s=getSess();if(s&&s.u)u.value=s.u;
+        box.appendChild(h);box.appendChild(sub);box.appendChild(err);box.appendChild(lu);box.appendChild(lp);box.appendChild(np);box.appendChild(go);bg.appendChild(box);document.body.appendChild(bg);
+        setTimeout(function(){try{(u.value?p:u).focus()}catch(e){}},50);
+        var say=function(m){err.textContent=m;err.hidden=!m};
+        box.addEventListener('submit',function(e){e.preventDefault();if(go.disabled)return;
+          var user=u.value.trim(),pw=p.value,nw=null;
+          if(!user||!pw){say('Type your username and password.');return}
+          if(!np.hidden){nw=p1.value;if(nw.length<6){say('Your new password needs at least 6 characters.');return}if(nw!==p2.value){say('The two new passwords don’t match.');return}}
+          go.disabled=true;go.textContent='Signing in…';say('');
+          raw('sd_signin',[user,pw].concat(nw?[nw]:[])).then(function(r){
+            var before=getSess();setSess({t:r.token,u:r.user,n:r.name});bg.remove();signing=null;
+            done({user:r.user,name:r.name,changed:!!(before&&before.u&&before.u!==r.user)})
+          },function(o){go.disabled=false;go.textContent='Sign in';
+            if(o&&o.code==='new_password'){if(np.hidden){np.hidden=false;go.textContent='Save and sign in';setTimeout(function(){p1.focus()},20);say('')}else say(o.message);return}
+            say((o&&o.message)||'Could not sign in. Try again.')})})};
+      if(document.body)show();else document.addEventListener('DOMContentLoaded',show)});
+    return signing}
+  var gateDone,gate=new Promise(function(r){gateDone=r});
+  var SDXo={scope:'',gate:gate,user:null};
+  ready.then(function(info){
+    signinMode=!!(info&&info.signin);
+    if(!signinMode){gateDone(true);return}
+    var s=getSess();
+    var start=s&&s.t?Promise.resolve({user:s.u,name:s.n}):askSignin('');
+    start.then(function(who){SDXo.scope=who.user;SDXo.user=who;gateDone(true);paintWho()})});
+  function paintWho(){var show=function(){var who=SDXo.user;if(!who)return;var t=document.querySelector('.libtools');if(!t||document.getElementById('sdxWho'))return;
+      var p=el('p','margin:8px 0 0;font-size:13px;color:var(--mute,#666);width:100%');p.id='sdxWho';p.appendChild(document.createTextNode('Signed in as '+(who.name||who.user)+' · '));
+      var b=el('button','background:none;border:0;padding:0;min-height:32px;color:var(--blue,#2b3fa0);font:inherit;text-decoration:underline;cursor:pointer','Sign out');b.id='sdxOut';b.type='button';
+      b.addEventListener('click',function(){var t0=getCode();setSess(null);raw('sd_signout',[t0]).catch(function(){}).then(function(){location.reload()})});
+      p.appendChild(b);t.appendChild(p)};
+    if(document.body)show();else document.addEventListener('DOMContentLoaded',show)}
   var asking=null;
   function askCode(msg){if(asking)return asking;
     asking=new Promise(function(done){
@@ -393,10 +452,11 @@ body.playing{padding-bottom:84px}body.playing #toast{bottom:92px}
     return new Promise(function(ok,no){google.script.run.withSuccessHandler(ok).withFailureHandler(function(e){no(parseErr(e))})[fn].apply(null,args)})}
   function call(fn){var args=[].slice.call(arguments,1);
     var go=function(){return raw(fn,[getCode()].concat(args)).catch(function(o){
-      if(o&&o.code==='bad_code')return askCode(getCode()?'That code didn’t work.':'').then(function(y){if(y)return go();throw {code:'not_granted',message:'Study Desk needs its code to do that.'}});
+      if(o&&o.code==='signed_out'&&signinMode)return askSignin(o.message).then(function(who){if(who.changed){location.reload();return new Promise(function(){})}return go()});
+      if(o&&o.code==='bad_code'&&!signinMode)return askCode(getCode()?'That code didn’t work.':'').then(function(y){if(y)return go();throw {code:'not_granted',message:'Study Desk needs its code to do that.'}});
       throw o})};
-    return ready.then(function(){
-      if(!getCode())return askCode('').then(function(y){if(y)return go();throw {code:'not_granted',message:'Study Desk needs its code to do that.'}});
+    return ready.then(function(){return gate}).then(function(){
+      if(!signinMode&&!getCode())return askCode('').then(function(y){if(y)return go();throw {code:'not_granted',message:'Study Desk needs its code to do that.'}});
       return go()})}
 
   /* ---------- AI ---------- */
@@ -425,13 +485,13 @@ body.playing{padding-bottom:84px}body.playing #toast{bottom:92px}
     where:function(f,op,val){return {get:function(){return call('sd_where',c,val).then(function(a){return {docs:a.map(snapOf)}})}}},
     onSnapshot:function(cb,err){var live=true;call('sd_all',c).then(function(a){if(live)cb({docs:a.map(snapOf),metadata:{fromCache:false}})},function(e){if(live&&err)err(e)});return function(){live=false}}}}
   var DB={collection:collection};
-  var USER={id:function(){return Promise.resolve('me')},can:function(){return Promise.resolve(true)}};
+  var USER={id:function(){return gate.then(function(){return SDXo.scope||'me'})},can:function(){return Promise.resolve(true)}};
   var DOWN={save:function(o){return call('sd_saveFile',o.filename,typeof o.data==='string'?o.data:JSON.stringify(o.data))}};
 
   /* ---------- voice: MP3s made by the script, played in one audio player ---------- */
   var SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
   var audio=new Audio();audio.preload='auto';audio.setAttribute('playsinline','');
-  var stCb=[],lnCb=[],state='idle',rate=1,job=0,cur=null,cache={},cacheKeys=[],wantPause=false,urlNow=null;
+  var tmCb=[],stCb=[],lnCb=[],state='idle',rate=1,job=0,cur=null,cache={},cacheKeys=[],wantPause=false,urlNow=null;
   function setState(s,reason){if(state===s&&!reason)return;state=s;stCb.forEach(function(f){try{f({state:s,reason:reason})}catch(e){}})}
   function emitLine(id){lnCb.forEach(function(f){try{f({id:id})}catch(e){}})}
   function hash(s){var h=5381,h2=52711;for(var i=0;i<s.length;i++){var c=s.charCodeAt(i);h=(h*33)^c;h2=(h2*31)^c}return (h>>>0).toString(36)+(h2>>>0).toString(36)+s.length}
@@ -448,9 +508,13 @@ body.playing{padding-bottom:84px}body.playing #toast{bottom:92px}
   function lineAt(t){if(!cur||!isFinite(audio.duration))return cur?cur.from:0;var b=t/audio.duration*cur.ep.bytes,o=cur.ep.offsets,i=0;while(i+1<o.length&&o[i+1]<=b)i++;return i}
   function media(){try{if(!('mediaSession' in navigator)||!cur)return;navigator.mediaSession.metadata=new MediaMetadata({title:cur.meta.title||'Study Desk',artist:cur.meta.set||'Study Desk',album:'Study Desk'});
     navigator.mediaSession.setActionHandler('play',function(){T.resume()});navigator.mediaSession.setActionHandler('pause',function(){T.pause()});
-    navigator.mediaSession.setActionHandler('seekbackward',function(){audio.currentTime=Math.max(0,audio.currentTime-15)});
-    navigator.mediaSession.setActionHandler('seekforward',function(){audio.currentTime=Math.min(audio.duration||0,audio.currentTime+15)});
+    navigator.mediaSession.setActionHandler('seekbackward',function(d){T.skip(-((d&&d.seekOffset)||10))});
+    navigator.mediaSession.setActionHandler('seekforward',function(d){T.skip((d&&d.seekOffset)||10)});
+    try{navigator.mediaSession.setActionHandler('seekto',function(d){if(d&&d.seekTime!=null)T.seek(d.seekTime)})}catch(e){}
     navigator.mediaSession.setActionHandler('stop',function(){T.stop()})}catch(e){}}
+  var posAt=0;function emitTime(){tmCb.forEach(function(f){try{f(T.position())}catch(e){}});
+    var now=Date.now();if(now-posAt>4000&&cur&&cur.ready&&isFinite(audio.duration)){posAt=now;try{navigator.mediaSession.setPositionState({duration:audio.duration,playbackRate:audio.playbackRate||1,position:Math.min(audio.currentTime,audio.duration)})}catch(e){}}}
+  ['timeupdate','durationchange','seeked','loadedmetadata','pause','play','ended','emptied'].forEach(function(ev){audio.addEventListener(ev,emitTime)});
   audio.addEventListener('timeupdate',function(){if(!cur||!cur.ready)return;var i=lineAt(audio.currentTime);if(i!==cur.line){cur.line=i;var id=cur.lines[i]&&cur.lines[i].id;if(id)emitLine(id)}});
   audio.addEventListener('play',function(){if(cur&&cur.ready)setState('speaking')});
   audio.addEventListener('pause',function(){if(cur&&cur.ready&&!audio.ended&&state!=='idle')setState('paused')});
@@ -473,8 +537,12 @@ body.playing{padding-bottom:84px}body.playing #toast{bottom:92px}
       },function(e){clearTimeout(slow);if(job!==my)return;cur=null;setState('idle','viewer_stopped');throw e})},
     pause:function(){if(cur&&!cur.ready){wantPause=true;setState('paused');return Promise.resolve()}audio.pause();try{navigator.mediaSession.playbackState='paused'}catch(e){}return Promise.resolve()},
     resume:function(){if(cur&&!cur.ready){wantPause=false;setState('speaking');return Promise.resolve()}if(!cur)return Promise.resolve();var p=audio.play();audio.playbackRate=rate;try{navigator.mediaSession.playbackState='playing'}catch(e){}return p&&p.catch?p.catch(function(){toast('Tap Play to start the audio.')}):Promise.resolve()},
-    stop:function(){job++;var had=!!cur;cur=null;wantPause=false;try{audio.pause()}catch(e){}if(had||state!=='idle')setState('idle','viewer_stopped');try{navigator.mediaSession.playbackState='none'}catch(e){}return Promise.resolve()},
+    stop:function(){job++;var had=!!cur;cur=null;setTimeout(emitTime);wantPause=false;try{audio.pause()}catch(e){}if(had||state!=='idle')setState('idle','viewer_stopped');try{navigator.mediaSession.playbackState='none'}catch(e){}return Promise.resolve()},
     setRate:function(r){rate=r;audio.playbackRate=r},
+    position:function(){if(!cur||!cur.ready||!isFinite(audio.duration)||!audio.duration)return null;return {t:Math.min(audio.currentTime,audio.duration),d:audio.duration}},
+    seek:function(sec){if(!cur||!cur.ready||!isFinite(audio.duration))return;posAt=0;try{audio.currentTime=Math.max(0,Math.min(audio.duration-0.25,+sec||0))}catch(e){}emitTime()},
+    skip:function(d){if(!cur||!cur.ready)return;T.seek(audio.currentTime+d)},
+    onTime:function(f){tmCb.push(f)},
     onState:function(f){stCb.push(f)},onLine:function(f){lnCb.push(f)}};
 
   /* ---------- microphone: the browser's own speech recognition ---------- */
@@ -497,7 +565,7 @@ body.playing{padding-bottom:84px}body.playing #toast{bottom:92px}
     if(name==='downloads')return Promise.resolve(DOWN);
     if(name==='dictation')return Promise.resolve(dictation());
     return Promise.resolve(null)}};
-  window.SDX={call:call,askCode:askCode,getCode:getCode};
+  window.SDX=Object.assign(SDXo,{call:call,askCode:askCode,getCode:getCode});
 })();
 /* An episode link from the Study Desk on Claude (…/exec#…): offer to play that episode here. */
 (function(){
@@ -1119,16 +1187,17 @@ try{applyTheme(+(localStorage.getItem(THK)||0))}catch(e){applyTheme(0)}
 function norm(s){if(!s||s.v===2)return s;const p={};['notes','cards','quiz','fill','test','pod','scores'].forEach(k=>{if(s[k]!=null){p[k]=s[k];delete s[k]}});s.v=2;s.secs=[{t:'Whole set',n:(s.source||'').length}];s.sec=0;s.parts=[p];return s}
 const PT=s=>{const i=Math.min(s.sec||0,s.secs.length-1);return s.parts[i]||(s.parts[i]={})};
 /* ---------- storage: the viewer's Claude account when it lets them save, otherwise this device ---------- */
-const IDB=(()=>{let p=null;const open=()=>p||(p=new Promise((ok,no)=>{try{const r=indexedDB.open('studydesk',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}catch(e){no(e)}}).catch(e=>{p=null;throw e}));
+const UPFX=()=>window.SDX&&SDX.scope?SDX.scope+'.':'';
+const IDB=(()=>{let p=null;const open=()=>p||(p=new Promise((ok,no)=>{try{const r=indexedDB.open('studydesk'+(UPFX()?'-'+UPFX().slice(0,-1):''),1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}catch(e){no(e)}}).catch(e=>{p=null;throw e}));
   const tx=async(mode,fn)=>{const d=await open();return new Promise((ok,no)=>{const t=d.transaction('kv',mode),r=fn(t.objectStore('kv'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})};
   return {get:k=>tx('readonly',x=>x.get(k)),set:(k,v)=>tx('readwrite',x=>x.put(v,k)),del:k=>tx('readwrite',x=>x.delete(k))}})();
-async function kvGet(k){try{return await IDB.get(k)}catch(e){try{const v=localStorage.getItem('sd.'+k);return v==null?undefined:JSON.parse(v)}catch(x){return undefined}}}
-async function kvSet(k,v){try{await IDB.set(k,v)}catch(e){localStorage.setItem('sd.'+k,JSON.stringify(v))}}
-async function kvDel(k){try{await IDB.del(k)}catch(e){}try{localStorage.removeItem('sd.'+k)}catch(e){}}
+async function kvGet(k){try{return await IDB.get(k)}catch(e){try{const v=localStorage.getItem('sd.'+UPFX()+k);return v==null?undefined:JSON.parse(v)}catch(x){return undefined}}}
+async function kvSet(k,v){try{await IDB.set(k,v)}catch(e){localStorage.setItem('sd.'+UPFX()+k,JSON.stringify(v))}}
+async function kvDel(k){try{await IDB.del(k)}catch(e){}try{localStorage.removeItem('sd.'+UPFX()+k)}catch(e){}}
 let localMode=true,ptCol=null,DL=null;
 const clean=o=>JSON.parse(JSON.stringify(o,(k,v)=>k&&k[0]==='_'?undefined:v));
 const fatal=e=>!!e&&['invalid_argument','not_granted','revoked','capability_disabled','capability_removed'].includes(e.code);
-async function loadLocal(){let v=await kvGet('sets');if(!v){try{v=JSON.parse(localStorage.getItem(LS)||'null')}catch(e){}}
+async function loadLocal(){let v=await kvGet('sets');if(!v){try{v=JSON.parse(localStorage.getItem(LS+UPFX())||'null')}catch(e){}}
   if(v&&typeof v==='object')for(const k in v){const x=v[k];if(x&&x.id&&!sets[k]){sets[k]=norm(x);x._loaded=true}}renderLib()}
 async function saveLocal(){try{await kvSet('sets',clean(sets))}catch(e){toast('This device is out of space, so the latest change could not be saved.')}}
 function setStore(){$('#store').textContent=localMode?'Saved on this device only':'Saved to your Google Drive';
@@ -1157,7 +1226,7 @@ async function putChunk(id,i,text){const k=id+'_'+i;CH[k]=text;
 async function getChunk(id,i){const k=id+'_'+i;if(CH[k]!=null)return CH[k];
   if(chCol){try{const sn=await chCol.doc(k).get();if(sn.exists){const d=sn.data();return CH[k]=String(d.text||'')}}catch(e){}}
   const v=await kvGet('chunk:'+k);if(typeof v==='string')return CH[k]=v;
-  try{const w=localStorage.getItem(LSC+k);if(w!=null)return CH[k]=w}catch(e){}
+  try{const w=localStorage.getItem(LSC+UPFX()+k);if(w!=null)return CH[k]=w}catch(e){}
   throw{message:'This section’s text could not be loaded. Check your connection and try again.'}}
 const srcOf=(s,i)=>s.secs.length===1&&s.source!=null?Promise.resolve(s.source):getChunk(s.id,i);
 async function removeSet(id){const s=sets[id];delete sets[id];dirty.delete(id);
@@ -1168,6 +1237,7 @@ async function removeSet(id){const s=sets[id];delete sets[id];dirty.delete(id);
   if(cur&&cur.id===id)show('new');renderLib()}
 let dbDone;const dbReady=new Promise(r=>dbDone=r);
 async function initDb(){
+  if(window.SDX&&SDX.gate)await SDX.gate;
   await loadLocal();
   const done=()=>{setStore();dbDone()};
   if(!hasClaude)return done();
@@ -1471,7 +1541,7 @@ const P={
     ${shown?`<p class="why"><b class="${pkd===q.answer?'ok':'bad'}">${pkd===q.answer?'Best answer.':'Not the best choice.'}</b> ${esc(q.why)}</p>`:''}
     <div class="tools"><button class="ghost" data-act="squit">Quit</button>${shown?`<button class="go" data-act="snext">${sx.i===n-1?'Finish':'Next situation'}</button>`:''}</div>`},
   pod:(s,p)=>{if(isLoading('pod'))return wait(GEN.pod.wait);if(!p.pod||!p.pod.lines||!p.pod.lines.length)return empty('pod','A two-host audio review: Maya explains, Leo asks the questions you would ask.','Make an episode');
-    return `<div class="player"><div><b>${esc(p.pod.title)}</b><small>${p.pod.lines.length} parts · Maya &amp; Leo</small></div><div class="pctl">${canSpeak()?`<button class="go" data-act="pplay" id="pbtn">${podLbl()}</button><button class="ghost" data-act="pstop">Stop</button><select id="prate" aria-label="Speed">${[0.8,1,1.25,1.5].map(r=>`<option value="${r}" ${r===podRate?'selected':''}>${r}×</option>`).join('')}</select>`:'<span>Audio isn’t available here. Read along below.</span>'}</div></div>
+    return `<div class="player"><div><b>${esc(p.pod.title)}</b><small>${p.pod.lines.length} parts · Maya &amp; Leo</small></div><div class="pctl">${canSpeak()?`<button class="go" data-act="pplay" id="pbtn">${podLbl()}</button><button class="ghost" data-act="pstop">Stop</button><select id="prate" aria-label="Speed">${[0.8,1,1.25,1.5].map(r=>`<option value="${r}" ${r===podRate?'selected':''}>${r}×</option>`).join('')}</select>`:'<span>Audio isn’t available here. Read along below.</span>'}</div>${T&&T.seek?seekHtml():''}</div>
     ${canSpeak()&&!T&&WS?`<div class="vrow">${voicePicker(0,'Maya’s voice')}${voicePicker(1,'Leo’s voice')}</div>${voiceTip()}`:''}${/^https:\/\/script\.google\.com\//.test(AUDIO_URL)?`<div class="alink"><a class="go" href="${esc(AUDIO_URL)}#${b64u({t:p.pod.title,s:s.title,l:s.lang||'en',x:p.pod.lines.map(l=>[l.host,l.text])})}" target="_blank" rel="noopener">Play as an audio file</a><span class="mute">Opens the player in a new tab, so Study Desk stays open here. If it opens as a pop-up over this app, tap its menu and choose Open in Chrome (on iPhone, the Safari button), then come back here. The audio keeps going, even with the screen off.</span></div>`:''}${canSpeak()?`<div class="podopt"><label class="switch"><input type="checkbox" id="keepOn" ${keepOn?'checked':''}><span>Keep the screen on while it plays</span></label><p class="mute">It keeps playing while you switch to Notes, Flashcards or any other tab, and with the screen off. Tap any line to play from there.</p></div>`:''}<div class="script">${p.pod.lines.map((l,i)=>`<p class="ln" id="${pk(s)}_${i}" data-act="pfrom" data-i="${i}" role="button" tabindex="0"><b class="${l.host==='Leo'?'leo':'maya'}">${esc(l.host)}</b>${esc(l.text)}</p>`).join('')}</div>
     <div class="tools"><button class="ghost" data-act="gen" data-k="pod">New episode</button></div>`},
   plan:s=>{if(loading&&loading.k==='plan'&&loading.id===s.id)return wait('Planning your study days…');const pl=s.plan;
@@ -1508,7 +1578,21 @@ const mine=()=>!!(nowPlay&&cur&&nowPlay.kind==='pod'&&nowPlay.key===pk(cur));
 const podLbl=()=>mine()&&podState==='speaking'?'Pause':mine()&&podState==='paused'?'Resume':'Play';
 function noteLine(id){const m=/_(\d+)$/.exec(id||'');if(m)lastLine=+m[1]}
 function paintPodBtn(){const b=$('#pbtn');if(b)b.textContent=podLbl();const l=$('#listenBtn');if(l)l.textContent=podState!=='idle'&&nowPlay&&nowPlay.kind==='read'?'Stop listening':l.dataset.idle;paintMini();keepAwake()}
-function paintMini(){const m=$('#mini');if(!m)return;const on=podState!=='idle'||!!resumeAt;document.body.classList.toggle('speaking',podState==='speaking');m.hidden=!on;document.body.classList.toggle('playing',on);if(!on)return;
+const fmtT=x=>{x=Math.max(0,Math.floor(x||0));return Math.floor(x/60)+':'+String(x%60).padStart(2,'0')};
+let seekDrag=false;
+const podPos=()=>T&&T.position?T.position():null;
+function seekHtml(){const p=mine()?podPos():null;return `<div class="seek" id="podSeek"><button class="ghost sk" data-act="sback" aria-label="Back 10 seconds" ${p?'':'disabled'}>−10s</button><input type="range" class="sbar" min="0" max="1000" step="1" value="${p?Math.round(p.t/p.d*1000):0}" aria-label="Where you are in the episode" ${p?'':'disabled'}><span class="stime">${p?fmtT(p.t)+' / '+fmtT(p.d):'Press Play'}</span><button class="ghost sk" data-act="sfwd" aria-label="Forward 10 seconds" ${p?'':'disabled'}>+10s</button></div>`}
+function paintSeek(){const p=podPos(),hasSeek=!!(T&&T.seek);
+  const ms=$('#miSeek');if(ms){const on=hasSeek&&podState!=='idle';ms.hidden=!on;document.body.classList.toggle('seeking',on)}
+  document.querySelectorAll('.seek').forEach(box=>{const mini=box.id==='miSeek',live=!!p&&(mini||mine());
+    const bar=box.querySelector('.sbar'),tx=box.querySelector('.stime');box.querySelectorAll('button,input').forEach(x=>x.disabled=!live);
+    if(!live){if(!seekDrag||mini){bar.value=0;tx.textContent=mini?'Loading…':'Press Play'}return}
+    if(!(seekDrag&&document.activeElement===bar)){bar.value=Math.round(p.t/p.d*1000);tx.textContent=fmtT(p.t)+' / '+fmtT(p.d)}})}
+document.addEventListener('input',e=>{const t=e.target;if(!t.classList||!t.classList.contains('sbar'))return;const p=podPos();if(!p)return;seekDrag=true;
+  const tx=t.parentNode.querySelector('.stime');if(tx)tx.textContent=fmtT(t.value/1000*p.d)+' / '+fmtT(p.d)});
+document.addEventListener('change',e=>{const t=e.target;if(!t.classList||!t.classList.contains('sbar'))return;const p=podPos();seekDrag=false;if(p&&T)T.seek(t.value/1000*p.d)});
+document.addEventListener('pointerup',()=>{if(seekDrag)setTimeout(()=>{seekDrag=false},300)});
+function paintMini(){paintSeek();const m=$('#mini');if(!m)return;const on=podState!=='idle'||!!resumeAt;document.body.classList.toggle('speaking',podState==='speaking');m.hidden=!on;document.body.classList.toggle('playing',on);if(!on)return;
   const r=podState!=='idle'?nowPlay:resumeAt;if(!r){m.hidden=true;return}
   $('#miT').textContent=r.title;$('#miS').textContent=podState==='idle'?`Stopped at part ${r.line+1} of ${r.n}`:r.kind==='pod'?`${r.set} · part ${Math.min(lastLine+1,r.n)} of ${r.n}`:r.set;
   $('#miBtn').textContent=podState==='speaking'?'Pause':podState==='paused'?'Resume':'Continue';
@@ -1638,6 +1722,8 @@ function act(a,el){const s=cur,p=s?PT(s):null;
     case 'guide':tst.show[el.dataset.i]=!tst.show[el.dataset.i];renderTab();break;
     case 'ask':sendChat(el.dataset.t);break;
     case 'mkplan':mkPlan();break;
+    case 'sback':if(T&&T.skip)T.skip(-10);break;
+    case 'sfwd':if(T&&T.skip)T.skip(10);break;
     case 'pplay':playPod();break;
     case 'pfrom':playPod(+el.dataset.i);break;
     case 'mtog':if(podState==='speaking')pauseSpeech();else if(podState==='paused')resumeSpeech();else tryResume();break;
@@ -1705,6 +1791,7 @@ if(hasClaude){
         if(resumeAt&&document.visibilityState==='visible'&&reason!=='time_limit')setTimeout(()=>{if(resumeAt&&podState==='idle')tryResume()},400)}
       paintPodBtn()});
     t.onLine(({id})=>{noteLine(id);markLine(id);paintMini()});
+    if(t.onTime)t.onTime(()=>paintSeek());
     if(cur)renderTab()}).catch(()=>{});
   window.claude.use('dictation').then(d=>{D=d;if(!d){$('#recMissing').hidden=false;return}$('#recRow').hidden=false;
     d.onPartial(({text})=>{if(dictTarget==='paste')$('#recLive').textContent=text;else{const l=$('#tinLive');if(l)l.textContent=text}});
