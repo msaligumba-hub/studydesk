@@ -884,7 +884,7 @@ window.Sims = (() => {
     const res = await fetch(MODEL_URL[sex]); if (!res.ok) throw new Error('Could not load the body model.');
     const total = +res.headers.get('Content-Length') || 0; const rd = res.body && res.body.getReader ? res.body.getReader() : null;
     let buf;
-    if (rd) { const parts = []; let got = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; note(`Loading realistic body… ${(got / 1048576).toFixed(1)} MB${total ? ' of ' + (total / 1048576).toFixed(1) + ' MB' : ''}`); }
+    if (rd) { const parts = []; let got = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; note(`Loading realistic body… ${(got / 1048576).toFixed(1)} MB${total && total >= got ? ' of ' + (total / 1048576).toFixed(1) + ' MB' : ''}`); }
       buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; } buf = buf.buffer; }
     else buf = await res.arrayBuffer();
     note('Preparing the model…');
@@ -1383,7 +1383,7 @@ function renderTab(){if(!cur)return;if(cur.ps&&cur._loaded===false){$('#tabs').i
   if(tab==='source'){const s=cur,i=s.sec;srcOf(s,i).then(t=>{const o=$('#srcOut');if(o&&cur===s&&s.sec===i)o.textContent=t}).catch(e=>{const o=$('#srcOut');if(o)o.textContent=errMsg(e)})}}
 async function mountSim(id){simId=id;$('#simPick').innerHTML=SIMS.map(([k,t,sub])=>`<button data-act="sim" data-k="${k}" class="${k===id?'on':''}" aria-pressed="${k===id}">${SIMICON[k]||''}<span><b>${t}</b><small>${sub}</small></span></button>`).join('');
   if(simInst){simInst.destroy();simInst=null}
-  const host=$('#simHost');if(id==='body'){host.innerHTML='<div class="empty"><p>The 3D human body is too large to run from Google, so it stays in the Study Desk on Claude.</p><a class="go" href="https://claude.ai/artifact/SeHS8eUmwT4YwrCKJr1hRw" target="_blank" rel="noopener">Open the Human Body there</a></div>';return}host.innerHTML='<p class="wait">Loading explorer…</p>';
+  const host=$('#simHost');host.innerHTML='<p class="wait">Loading explorer…</p>';
   try{const S=await need('sims');if(view!=='sims'||simId!==id)return;simInst=S.mount(host,id,{make:(title,text)=>{if(busy){toast('Hang on, still working.');return}makeSet({title:title+' (3D Explorer)',docs:[{name:title,text}],level:$('#level').value,lang:$('#lang').value})}})}
   catch(e){host.innerHTML=`<div class="empty"><p>${esc(e.message||'Could not load the explorer.')}</p></div>`}}
 const wait=m=>`<p class="wait">${m}</p>`;
