@@ -135,7 +135,7 @@ aside .libtoggle{font-size:13px;color:var(--mute);font-weight:500;margin:0 0 10p
     <p id="recLive" aria-live="polite"></p>
     <div class="row">
       <label>Title (optional)<input id="title" placeholder="e.g. Gen Bio 1 — Cell Division"></label>
-      <label>Level<select id="level"><option>Nursery</option><option>Kindergarten</option><option>Elementary (Grade 1–6)</option><option value="Junior high school">Junior high school (Grade 7–10)</option><option selected>Senior high school (Grade 11–12)</option><option>College</option></select></label>
+      <label>Level<select id="level"><optgroup label="Preschool"><option>Nursery</option><option>Kindergarten</option></optgroup><optgroup label="Elementary"><option>Grade 1</option><option>Grade 2</option><option>Grade 3</option><option>Grade 4</option><option>Grade 5</option><option>Grade 6</option></optgroup><optgroup label="Junior high school"><option>Grade 7</option><option>Grade 8</option><option>Grade 9</option><option>Grade 10</option></optgroup><optgroup label="Senior high school"><option selected>Grade 11</option><option>Grade 12</option></optgroup><optgroup label="College"><option>College</option></optgroup></select></label>
       <label>Language<select id="lang"><option value="en">English</option><option value="taglish">Taglish</option><option value="fil">Filipino</option></select></label>
     </div>
     <button class="go make" data-act="create">Make study set</button>
@@ -174,7 +174,7 @@ aside .libtoggle{font-size:13px;color:var(--mute);font-weight:500;margin:0 0 10p
   <div class="shead">
     <h2 id="stitle"></h2>
     <div class="opts">
-      <select id="slevel" aria-label="Level"><option>Nursery</option><option>Kindergarten</option><option>Elementary (Grade 1–6)</option><option value="Junior high school">Junior high school (Grade 7–10)</option><option>Senior high school (Grade 11–12)</option><option>College</option></select>
+      <select id="slevel" aria-label="Level"><optgroup label="Preschool"><option>Nursery</option><option>Kindergarten</option></optgroup><optgroup label="Elementary"><option>Grade 1</option><option>Grade 2</option><option>Grade 3</option><option>Grade 4</option><option>Grade 5</option><option>Grade 6</option></optgroup><optgroup label="Junior high school"><option>Grade 7</option><option>Grade 8</option><option>Grade 9</option><option>Grade 10</option></optgroup><optgroup label="Senior high school"><option>Grade 11</option><option>Grade 12</option></optgroup><optgroup label="College"><option>College</option></optgroup></select>
       <select id="slang" aria-label="Language"><option value="en">English</option><option value="taglish">Taglish</option><option value="fil">Filipino</option></select>
       <button class="ghost" data-act="del" id="delBtn">Delete set</button>
     </div>
@@ -1298,10 +1298,13 @@ async function ai(input,o={}){
 async function canImages(){const S=await sP;if(!S)return false;try{const l=await S.limits();return !!(l&&l.images)}catch(e){return false}}
 function errMsg(e){const c=e&&e.code;if(c==='rate_limited')return (e&&e.message)||'Claude is busy, or the usage limit was reached. Wait a while, then try again.';if(c==='not_granted')return 'AI access is off for this page. Allow it when Claude asks, then try again.';return (e&&e.message)||'Something went wrong. Try again.'}
 /* how to pitch explanations for each level */
-function levelNote(l){l=String(l||'');
+function levelNote(l){l=String(l||'');const g=+((l.match(/^\s*grade\s*(\d+)\s*$/i)||[])[1])||0;
   if(/nursery|kinder/i.test(l))return ' The learner is a young child (about 3 to 6 years old) who may not read yet, so a parent or teacher will read along. Use very short, simple sentences and everyday words, one idea at a time, in a warm and playful tone, with concrete examples from home, family, animals, colours, shapes, numbers and play. Keep questions very easy and never tricky. When a task asks for many items, make fewer, simpler ones instead (about 6 to 8).';
-  if(/elementary/i.test(l))return ' The learner is an elementary pupil (Grade 1 to 6, about 6 to 12 years old). Use simple words and short sentences, explain every new word, give familiar everyday examples, and keep a warm, encouraging tone. For the lower grades, make fewer and easier items.';
-  if(/junior/i.test(l))return ' The learner is in junior high school (Grade 7 to 10, about 12 to 16 years old). Explain clearly, define key terms, and use relatable examples.';
+  if(g&&g<=3)return ` The learner is in ${l} (about ${g+5} to ${g+6} years old) and is still learning to read. Use very simple words and short sentences, explain every new word, give familiar everyday examples, keep a warm, encouraging tone, and make fewer and easier items (about 8 to 10).`;
+  if(g&&g<=6)return ` The learner is in ${l} of elementary school (about ${g+5} to ${g+6} years old). Use simple, clear language, explain new words, give familiar everyday examples and keep an encouraging tone.`;
+  if((g&&g<=10)||/junior/i.test(l))return ` The learner is in junior high school${g?' ('+l+')':''}. Explain clearly, define key terms and use relatable examples.`;
+  if((g&&g<=12)||/senior/i.test(l))return ` The learner is in senior high school${g?' ('+l+')':''}.`;
+  if(/elementary/i.test(l))return ' The learner is an elementary pupil. Use simple words and short sentences, explain every new word, and keep a warm, encouraging tone.';
   return ''}
 function ctx(s,text){const sec=s.secs.length>1?` This is section ${s.sec+1} of ${s.secs.length}: "${String(s.secs[s.sec].t).replace(/"/g,"'")}".`:'';
   return `You are a friendly, accurate study assistant for a ${s.level} student.${levelNote(s.level)} Write in ${LANG[s.lang]||'English'}.${sec} Use ONLY the study material below as your source; if something isn't covered, say so briefly instead of inventing facts.\n\n<material title="${String(s.title).replace(/"/g,"'")}">\n${text}\n</material>\n\n`}
@@ -1448,7 +1451,7 @@ function show(v){view=v;if(v!=='sims'&&simInst){simInst.destroy();simInst=null}
   if(v==='new')cur=null;if(v==='sims')mountSim(simId);renderLib();paintMini();window.scrollTo(0,0)}
 function openSet(id){const s=sets[id];if(!s)return;norm(s);
   if(s.ps&&s._loaded===false){$('#panel').innerHTML='';loadParts(s).then(()=>{if(cur===s)renderTab()}).catch(()=>toast('Could not load this set. Check your connection.'))}cur=s;tab='notes';resetTools();show('set');
-  $('#stitle').textContent=s.title;$('#slevel').value=s.level;$('#slang').value=s.lang||'en';$('#delBtn').textContent='Delete set';$('#delBtn').dataset.sure='';
+  $('#stitle').textContent=s.title;{const sl=$('#slevel');sl.querySelectorAll('option[data-old]').forEach(o=>o.remove());sl.value=s.level;if(sl.value!==s.level&&s.level){const o=document.createElement('option');o.dataset.old='1';o.textContent=s.level;sl.appendChild(o);sl.value=s.level}}$('#slang').value=s.lang||'en';$('#delBtn').textContent='Delete set';$('#delBtn').dataset.sure='';
   paintSecs();renderTab()}
 function paintSecs(){const s=cur,multi=s.secs.length>1;$('#secRow').hidden=!multi;if(!multi)return;
   $('#ssec').innerHTML=s.secs.map((x,i)=>`<option value="${i}" ${i===s.sec?'selected':''}>${i+1}. ${esc(x.t)}${s.parts[i]&&s.parts[i].notes?' ✓':''}</option>`).join('')}
