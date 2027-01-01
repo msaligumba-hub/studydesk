@@ -135,7 +135,7 @@ aside .libtoggle{font-size:13px;color:var(--mute);font-weight:500;margin:0 0 10p
     <p id="recLive" aria-live="polite"></p>
     <div class="row">
       <label>Title (optional)<input id="title" placeholder="e.g. Gen Bio 1 — Cell Division"></label>
-      <label>Level<select id="level"><option>Senior high school (Grade 11–12)</option><option>Junior high school</option><option>College</option></select></label>
+      <label>Level<select id="level"><option>Nursery</option><option>Kindergarten</option><option>Elementary (Grade 1–6)</option><option value="Junior high school">Junior high school (Grade 7–10)</option><option selected>Senior high school (Grade 11–12)</option><option>College</option></select></label>
       <label>Language<select id="lang"><option value="en">English</option><option value="taglish">Taglish</option><option value="fil">Filipino</option></select></label>
     </div>
     <button class="go make" data-act="create">Make study set</button>
@@ -174,7 +174,7 @@ aside .libtoggle{font-size:13px;color:var(--mute);font-weight:500;margin:0 0 10p
   <div class="shead">
     <h2 id="stitle"></h2>
     <div class="opts">
-      <select id="slevel" aria-label="Level"><option>Senior high school (Grade 11–12)</option><option>Junior high school</option><option>College</option></select>
+      <select id="slevel" aria-label="Level"><option>Nursery</option><option>Kindergarten</option><option>Elementary (Grade 1–6)</option><option value="Junior high school">Junior high school (Grade 7–10)</option><option>Senior high school (Grade 11–12)</option><option>College</option></select>
       <select id="slang" aria-label="Language"><option value="en">English</option><option value="taglish">Taglish</option><option value="fil">Filipino</option></select>
       <button class="ghost" data-act="del" id="delBtn">Delete set</button>
     </div>
@@ -1297,8 +1297,14 @@ async function ai(input,o={}){
 }
 async function canImages(){const S=await sP;if(!S)return false;try{const l=await S.limits();return !!(l&&l.images)}catch(e){return false}}
 function errMsg(e){const c=e&&e.code;if(c==='rate_limited')return (e&&e.message)||'Claude is busy, or the usage limit was reached. Wait a while, then try again.';if(c==='not_granted')return 'AI access is off for this page. Allow it when Claude asks, then try again.';return (e&&e.message)||'Something went wrong. Try again.'}
+/* how to pitch explanations for each level */
+function levelNote(l){l=String(l||'');
+  if(/nursery|kinder/i.test(l))return ' The learner is a young child (about 3 to 6 years old) who may not read yet, so a parent or teacher will read along. Use very short, simple sentences and everyday words, one idea at a time, in a warm and playful tone, with concrete examples from home, family, animals, colours, shapes, numbers and play. Keep questions very easy and never tricky. When a task asks for many items, make fewer, simpler ones instead (about 6 to 8).';
+  if(/elementary/i.test(l))return ' The learner is an elementary pupil (Grade 1 to 6, about 6 to 12 years old). Use simple words and short sentences, explain every new word, give familiar everyday examples, and keep a warm, encouraging tone. For the lower grades, make fewer and easier items.';
+  if(/junior/i.test(l))return ' The learner is in junior high school (Grade 7 to 10, about 12 to 16 years old). Explain clearly, define key terms, and use relatable examples.';
+  return ''}
 function ctx(s,text){const sec=s.secs.length>1?` This is section ${s.sec+1} of ${s.secs.length}: "${String(s.secs[s.sec].t).replace(/"/g,"'")}".`:'';
-  return `You are a friendly, accurate study assistant for a ${s.level} student. Write in ${LANG[s.lang]||'English'}.${sec} Use ONLY the study material below as your source; if something isn't covered, say so briefly instead of inventing facts.\n\n<material title="${String(s.title).replace(/"/g,"'")}">\n${text}\n</material>\n\n`}
+  return `You are a friendly, accurate study assistant for a ${s.level} student.${levelNote(s.level)} Write in ${LANG[s.lang]||'English'}.${sec} Use ONLY the study material below as your source; if something isn't covered, say so briefly instead of inventing facts.\n\n<material title="${String(s.title).replace(/"/g,"'")}">\n${text}\n</material>\n\n`}
 
 const GEN={
   lesson:{wait:'Planning your lesson…',prompt:'Design a guided lesson that teaches this material step by step to a student meeting it for the first time. 5–7 steps in a sensible order, building on each other. Each step has a short title, a clear explanation of 80–160 words (use **bold** for key terms, "- " bullets if helpful, and a concrete example), and one multiple-choice check question with 4 choices that tests that step. Return JSON only: {"title":"...","steps":[{"title":"...","teach":"...","check":{"q":"...","choices":["...","...","...","..."],"answer":0,"why":"one-sentence explanation"}}]} where answer is the 0-based index of the correct choice.',
